@@ -2,10 +2,13 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   try {
-    const { meals, userApiKey } = req.body || {};
+    const { meals, userApiKey, userOaiKey, provider } = req.body || {};
 
-    const apiKey = userApiKey || process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'API key not configured. Add your Anthropic API key in Settings (⚙️).' });
+    const useOpenAI = provider === 'openai';
+    const apiKey = useOpenAI
+      ? (userOaiKey || process.env.OPENAI_API_KEY)
+      : (userApiKey || process.env.ANTHROPIC_API_KEY);
+    if (!apiKey) return res.status(500).json({ error: `${useOpenAI ? 'OpenAI' : 'Anthropic'} API key not configured. Add it in Settings (⚙️).` });
     if (!meals || !Array.isArray(meals) || meals.length === 0) {
       return res.status(400).json({ error: 'No meals provided' });
     }
@@ -39,30 +42,30 @@ export default async function handler(req, res) {
     const userMessage = `Вот что я съел сегодня (суммарно ${totalCalories} ккал):\n${mealList}\n\nПроанализируй мой день питания и дай персональные рекомендации.`;
 
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const callWithRetry = async (body) => {
-      const delays = [2000, 4000, 6000];
-      for (let i = 0; i < delays.length; i++) {
-        const r = await fetch('https://api.anthropic.com/v1/messages', {
+
+    const callAPI = () => useOpenAI
+      ? fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'gpt-4o-mini', max_tokens: 1024, messages: [{ role: 'system', content: system }, { role: 'user', content: userMessage }] }),
+        })
+      : fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 1024, system, messages: [{ role: 'user', content: userMessage }] }),
         });
+
+    const callWithRetry = async () => {
+      const delays = [2000, 4000, 6000];
+      for (let i = 0; i < delays.length; i++) {
+        const r = await callAPI();
         if (r.status !== 529) return r;
         await sleep(delays[i]);
       }
-      return fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      return callAPI();
     };
 
-    const response = await callWithRetry({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 1024,
-      system,
-      messages: [{ role: 'user', content: userMessage }],
-    });
+    const response = await callWithRetry();
 
     if (response.status === 529) {
       return res.status(503).json({ error: 'Серверы ИИ сейчас перегружены. Подожди минуту и попробуй снова.' });
@@ -74,7 +77,7 @@ export default async function handler(req, res) {
     }
 
     const data = await response.json();
-    const text = data.content[0].text;
+    const text = useOpenAI ? data.choices[0].message.content : data.content[0].text;
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) return res.status(500).json({ error: 'No JSON in response' });
     res.json(JSON.parse(match[0]));

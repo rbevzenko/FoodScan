@@ -64,6 +64,20 @@
         else localStorage.removeItem(APIKEY_PREFIX + userId);
       }
 
+      function loadProvider(userId) {
+        return localStorage.getItem(PROVIDER_PREFIX + userId) || 'anthropic';
+      }
+      function saveProvider(userId, p) {
+        localStorage.setItem(PROVIDER_PREFIX + userId, p);
+      }
+      function loadOaiKey(userId) {
+        return localStorage.getItem(OAI_PREFIX + userId) || '';
+      }
+      function saveOaiKey(userId, key) {
+        if (key) localStorage.setItem(OAI_PREFIX + userId, key);
+        else localStorage.removeItem(OAI_PREFIX + userId);
+      }
+
       /* ── LoginScreen ──────────────────────────────────────────────── */
       function LoginScreen({ onLogin }) {
         const [pw, setPw]     = useState('');
@@ -146,28 +160,30 @@
         return res.json();
       }
 
-      async function analyzeImage(file, userApiKey) {
+      async function analyzeImage(file, userApiKey, provider, userOaiKey) {
         const base64 = await resizeImage(file);
-        return apiPost('/api/analyze', { image_base64: base64, media_type: 'image/jpeg', userApiKey });
+        return apiPost('/api/analyze', { image_base64: base64, media_type: 'image/jpeg', userApiKey, provider, userOaiKey });
       }
 
-      async function clarifyResult(currentResult, clarification, userApiKey) {
-        return apiPost('/api/analyze', { clarification, currentResult, userApiKey });
+      async function clarifyResult(currentResult, clarification, userApiKey, provider, userOaiKey) {
+        return apiPost('/api/analyze', { clarification, currentResult, userApiKey, provider, userOaiKey });
       }
 
-      async function getDailyAdvice(meals, userApiKey) {
-        return apiPost('/api/daily-advice', { meals, userApiKey });
+      async function getDailyAdvice(meals, userApiKey, provider, userOaiKey) {
+        return apiPost('/api/daily-advice', { meals, userApiKey, provider, userOaiKey });
       }
 
-      async function recalculateFromIngredients(items, dish, userApiKey) {
-        return apiPost('/api/analyze', { ingredients: items, dish, userApiKey });
+      async function recalculateFromIngredients(items, dish, userApiKey, provider, userOaiKey) {
+        return apiPost('/api/analyze', { ingredients: items, dish, userApiKey, provider, userOaiKey });
       }
 
       /* ── Daily log helpers ────────────────────────────────────────── */
       const DAILY_GOAL    = 1700;
       const MACRO_GOALS   = { protein: 130, fat: 50, carbs: 140 };
-      const STORAGE_KEY   = 'foodscan_daily_log';
-      const FAV_PREFIX    = 'foodscan_favorites_';
+      const STORAGE_KEY     = 'foodscan_daily_log';
+      const FAV_PREFIX      = 'foodscan_favorites_';
+      const PROVIDER_PREFIX = 'foodscan_provider_';
+      const OAI_PREFIX      = 'foodscan_oaikey_';
 
       function todayStr() { return new Date().toISOString().slice(0, 10); }
 
@@ -189,44 +205,72 @@
 
       /* ── SettingsModal ────────────────────────────────────────────── */
       function SettingsModal({ userId, onClose }) {
-        const [key, setKey]   = useState(() => loadApiKey(userId));
-        const [show, setShow] = useState(false);
-        const [saved, setSaved] = useState(false);
+        const [tab,     setTab]     = useState(() => loadProvider(userId));
+        const [anthKey, setAnthKey] = useState(() => loadApiKey(userId));
+        const [oaiKey,  setOaiKey]  = useState(() => loadOaiKey(userId));
+        const [show,    setShow]    = useState(false);
+        const [saved,   setSaved]   = useState(false);
 
-        const isValid = key.trim().startsWith('sk-ant-');
+        const currentKey    = tab === 'openai' ? oaiKey    : anthKey;
+        const setCurrentKey = tab === 'openai' ? setOaiKey : setAnthKey;
+        const isValid = tab === 'openai'
+          ? currentKey.trim().startsWith('sk-')
+          : currentKey.trim().startsWith('sk-ant-');
+        const hasKey = tab === 'openai' ? !!loadOaiKey(userId) : !!loadApiKey(userId);
 
         function handleSave() {
-          saveApiKey(userId, key.trim());
+          saveProvider(userId, tab);
+          if (tab === 'openai') saveOaiKey(userId, oaiKey.trim());
+          else saveApiKey(userId, anthKey.trim());
           setSaved(true);
           setTimeout(() => { setSaved(false); onClose(); }, 800);
         }
         function handleClear() {
-          saveApiKey(userId, '');
-          setKey('');
+          if (tab === 'openai') { saveOaiKey(userId, ''); setOaiKey(''); }
+          else { saveApiKey(userId, ''); setAnthKey(''); }
         }
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/40 backdrop-blur-sm" onClick={onClose}>
-            <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-6 space-y-5" onClick={e => e.stopPropagation()}>
+            <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-6 space-y-4" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold text-gray-800">⚙️ Настройки API</h2>
                 <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
               </div>
 
+              <div className="flex gap-1 p-1 bg-gray-100 rounded-xl">
+                {[['anthropic', '🟠 Anthropic'], ['openai', '🟢 OpenAI']].map(function(pair) {
+                  const p = pair[0]; const label = pair[1];
+                  return React.createElement('button', {
+                    key: p,
+                    onClick: function() { setTab(p); setShow(false); setSaved(false); },
+                    className: 'flex-1 py-1.5 rounded-lg text-xs font-semibold transition-colors ' + (tab === p ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-500 hover:text-gray-700'),
+                  }, label);
+                })}
+              </div>
+
               <div className="bg-blue-50 rounded-xl p-3 text-xs text-blue-700 leading-relaxed">
-                Введи свой ключ Anthropic API. Он хранится только на твоём устройстве и отправляется напрямую в сервис.{' '}
-                <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer"
-                   className="underline font-semibold">Получить ключ →</a>
+                {tab === 'anthropic' ? (
+                  <span>Ключ Anthropic Claude (Haiku). Хранится только на устройстве.{' '}
+                    <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" className="underline font-semibold">Получить ключ →</a>
+                  </span>
+                ) : (
+                  <span>Ключ OpenAI (GPT-4o mini). Хранится только на устройстве.{' '}
+                    <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" className="underline font-semibold">Получить ключ →</a>
+                  </span>
+                )}
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">API-ключ Anthropic</label>
+                <label className="block text-sm font-semibold text-gray-600 mb-1.5">
+                  API-ключ {tab === 'openai' ? 'OpenAI' : 'Anthropic'}
+                </label>
                 <div className="relative">
                   <input
                     type={show ? 'text' : 'password'}
-                    value={key}
-                    onChange={e => { setKey(e.target.value); setSaved(false); }}
-                    placeholder="sk-ant-api03-…"
+                    value={currentKey}
+                    onChange={e => { setCurrentKey(e.target.value); setSaved(false); }}
+                    placeholder={tab === 'openai' ? 'sk-proj-…' : 'sk-ant-api03-…'}
                     className="w-full border border-gray-200 rounded-xl px-4 py-3 pr-12 text-sm font-mono outline-none focus:border-green-400 transition-colors"
                   />
                   <button type="button" onClick={() => setShow(v => !v)}
@@ -234,13 +278,15 @@
                     {show ? '🙈' : '👁️'}
                   </button>
                 </div>
-                {key && !isValid && (
-                  <p className="text-xs text-red-500 mt-1">Ключ должен начинаться с <code>sk-ant-</code></p>
+                {currentKey && !isValid && (
+                  <p className="text-xs text-red-500 mt-1">
+                    Ключ должен начинаться с <code>{tab === 'openai' ? 'sk-' : 'sk-ant-'}</code>
+                  </p>
                 )}
               </div>
 
               <div className="flex gap-2">
-                {loadApiKey(userId) && (
+                {hasKey && (
                   <button onClick={handleClear}
                     className="px-4 py-2.5 rounded-xl border border-red-200 text-red-500 hover:bg-red-50 text-sm font-semibold transition-colors">
                     Удалить
@@ -799,7 +845,9 @@
         const [showSettings, setShowSettings] = useState(false);
         const [favorites,    setFavorites]    = useState(() => auth ? loadFavorites(auth.id) : []);
 
-        const apiKey = auth ? loadApiKey(auth.id) : '';
+        const provider = auth ? loadProvider(auth.id) : 'anthropic';
+        const oaiKey   = auth ? loadOaiKey(auth.id)   : '';
+        const apiKey   = auth ? (provider === 'openai' ? oaiKey : loadApiKey(auth.id)) : '';
 
         function handleLogin(user) { saveAuth(user); setAuth(user); setFavorites(loadFavorites(user.id)); }
         function handleLogout() { clearAuth(); setAuth(null); setState('idle'); setResult(null); setImageUrl(''); setErrorMsg(''); setAdvice(null); setFavorites([]); }
@@ -808,7 +856,7 @@
           setAnalyzing(true);
           setAdvice(null);
           try {
-            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id));
+            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id));
             setAdvice(data);
           } catch (err) {
             setErrorMsg(err.message || 'Не удалось получить анализ.');
@@ -822,7 +870,7 @@
           setImageUrl(URL.createObjectURL(file));
           setState('loading');
           try {
-            const data = await analyzeImage(file, loadApiKey(auth.id));
+            const data = await analyzeImage(file, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id));
             setResult(data);
             setState('result');
           } catch (err) {
@@ -834,7 +882,7 @@
         const handleRecalculate = useCallback(async (items, dish) => {
           setState('loading');
           try {
-            const data = await recalculateFromIngredients(items, dish, loadApiKey(auth.id));
+            const data = await recalculateFromIngredients(items, dish, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id));
             setResult(data);
             setState('result');
           } catch (err) {
@@ -853,7 +901,7 @@
         const handleClarify = useCallback(async (currentResult, clarification) => {
           setState('loading');
           try {
-            const data = await clarifyResult(currentResult, clarification, loadApiKey(auth.id));
+            const data = await clarifyResult(currentResult, clarification, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id));
             setResult(data);
             setState('result');
           } catch (err) {
