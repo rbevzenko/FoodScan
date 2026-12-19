@@ -2,7 +2,8 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   try {
-    const { meals, userApiKey, userOaiKey, provider } = req.body || {};
+    const { meals, userApiKey, userOaiKey, provider, dailyGoal } = req.body || {};
+    const goal = Number.isFinite(dailyGoal) && dailyGoal >= 500 && dailyGoal <= 10000 ? Math.round(dailyGoal) : 1700;
 
     const useOpenAI = provider === 'openai';
     const apiKey = useOpenAI
@@ -25,7 +26,7 @@ export default async function handler(req, res) {
 - Уровень активности: средний
 - Цель: сбросить 10 кг за 3 месяца
 
-Для достижения цели пользователю нужно потреблять примерно 1500-1700 ккал в день (дефицит ~500 ккал от нормы поддержания).
+Дневная цель пользователя по калориям: ${goal} ккал (она задана самим пользователем, оценивай день относительно неё).
 
 Ответь на русском языке. Будь конкретным, дружелюбным и мотивирующим. Дай практичные советы.
 Верни ответ ТОЛЬКО в виде валидного JSON (без markdown) в точно таком формате:

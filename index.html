@@ -174,8 +174,8 @@
         return apiPost('/api/analyze', { clarification, currentResult, userApiKey, provider, userOaiKey });
       }
 
-      async function getDailyAdvice(meals, userApiKey, provider, userOaiKey) {
-        return apiPost('/api/daily-advice', { meals, userApiKey, provider, userOaiKey });
+      async function getDailyAdvice(meals, userApiKey, provider, userOaiKey, dailyGoal) {
+        return apiPost('/api/daily-advice', { meals, userApiKey, provider, userOaiKey, dailyGoal });
       }
 
       async function recalculateFromIngredients(items, dish, userApiKey, provider, userOaiKey) {
@@ -187,8 +187,15 @@
       const MACRO_GOALS   = { protein: 130, fat: 50, carbs: 140 };
       const STORAGE_KEY     = 'foodscan_daily_log';
       const FAV_PREFIX      = 'foodscan_favorites_';
+      const GOAL_PREFIX     = 'foodscan_goal_';
       const PROVIDER_PREFIX = 'foodscan_provider_';
       const OAI_PREFIX      = 'foodscan_oaikey_';
+
+      function loadGoal(userId) {
+        const n = parseInt(localStorage.getItem(GOAL_PREFIX + userId), 10);
+        return n > 0 ? n : DAILY_GOAL;
+      }
+      function saveGoal(userId, n) { localStorage.setItem(GOAL_PREFIX + userId, String(n)); }
 
       function todayStr() { return new Date().toISOString().slice(0, 10); }
 
@@ -409,10 +416,17 @@
       }
 
       /* ── DailyCounter ─────────────────────────────────────────────── */
-      function DailyCounter({ log, onClear, onAnalyze, analyzing, onEdit, onDelete }) {
+      function DailyCounter({ log, goal, onGoalChange, onClear, onAnalyze, analyzing, onEdit, onDelete }) {
         const total = log.meals.reduce((sum, m) => sum + m.calories, 0);
-        const pct   = Math.min(100, (total / DAILY_GOAL) * 100);
-        const over  = total > DAILY_GOAL;
+        const pct   = Math.min(100, (total / goal) * 100);
+        const over  = total > goal;
+        const [editingGoal, setEditingGoal] = useState(false);
+        const [goalInput,   setGoalInput]   = useState('');
+        function saveGoalEdit() {
+          const n = parseInt(goalInput, 10);
+          if (n >= 500 && n <= 10000) onGoalChange(n);
+          setEditingGoal(false);
+        }
 
         const mealsWithMacros = log.meals.filter(m => m.protein !== null && m.protein !== undefined);
         const hasMacros       = mealsWithMacros.length > 0;
@@ -443,7 +457,24 @@
             </div>
             <div className="flex items-end gap-1 mb-2">
               <span className={`text-3xl font-extrabold leading-none ${over ? 'text-red-500' : 'text-green-600'}`}>{total}</span>
-              <span className="text-gray-400 text-sm mb-0.5">/ {DAILY_GOAL} kcal</span>
+              {editingGoal ? (
+                <span className="flex items-center gap-1 mb-0.5 text-sm text-gray-400">
+                  /
+                  <input type="number" inputMode="numeric" autoFocus value={goalInput}
+                    onChange={e => setGoalInput(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') saveGoalEdit(); if (e.key === 'Escape') setEditingGoal(false); }}
+                    className="w-20 border border-gray-200 rounded-lg px-2 py-0.5 text-sm text-gray-700 outline-none focus:border-green-400" />
+                  kcal
+                  <button onClick={saveGoalEdit} className="text-green-600 font-bold px-1">✓</button>
+                  <button onClick={() => setEditingGoal(false)} className="text-gray-400 px-1">×</button>
+                </span>
+              ) : (
+                <button onClick={() => { setGoalInput(String(goal)); setEditingGoal(true); }}
+                  title="Изменить дневную цель"
+                  className="text-gray-400 text-sm mb-0.5 underline decoration-dotted hover:text-green-600">
+                  / {goal} kcal ✏️
+                </button>
+              )}
             </div>
             <div className="w-full bg-gray-100 rounded-full h-2 mb-3">
               <div className={`h-2 rounded-full transition-all duration-700 ${over ? 'bg-red-400' : 'bg-green-400'}`} style={{ width: `${pct}%` }} />
@@ -849,26 +880,28 @@
         const [analyzing,    setAnalyzing]    = useState(false);
         const [showSettings, setShowSettings] = useState(false);
         const [favorites,    setFavorites]    = useState(() => auth ? loadFavorites(auth.id) : []);
+        const [dailyGoal,    setDailyGoal]    = useState(() => auth ? loadGoal(auth.id) : DAILY_GOAL);
 
         const provider = auth ? loadProvider(auth.id) : 'anthropic';
         const oaiKey   = auth ? loadOaiKey(auth.id)   : '';
         const apiKey   = auth ? (provider === 'openai' ? oaiKey : loadApiKey(auth.id)) : '';
 
-        function handleLogin(user) { saveAuth(user); setAuth(user); setFavorites(loadFavorites(user.id)); }
+        function handleLogin(user) { saveAuth(user); setAuth(user); setFavorites(loadFavorites(user.id)); setDailyGoal(loadGoal(user.id)); }
+        function handleGoalChange(n) { saveGoal(auth.id, n); setDailyGoal(n); }
         function handleLogout() { clearAuth(); setAuth(null); setState('idle'); setResult(null); setImageUrl(''); setErrorMsg(''); setAdvice(null); setFavorites([]); }
 
         const handleAnalyzeDay = useCallback(async () => {
           setAnalyzing(true);
           setAdvice(null);
           try {
-            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id));
+            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id), dailyGoal);
             setAdvice(data);
           } catch (err) {
             setErrorMsg(err.message || 'Не удалось получить анализ.');
           } finally {
             setAnalyzing(false);
           }
-        }, [dailyLog.meals, auth]);
+        }, [dailyLog.meals, auth, dailyGoal]);
 
         const handleFile = useCallback(async (file) => {
           if (!file.type.startsWith('image/')) { setErrorMsg('Please upload an image file.'); setState('error'); return; }
@@ -1000,7 +1033,7 @@
 
             {!apiKey && <NoKeyBanner onOpen={() => setShowSettings(true)} />}
 
-            <DailyCounter log={dailyLog} onClear={handleClearDay} onAnalyze={handleAnalyzeDay} analyzing={analyzing} onEdit={handleEditMeal} onDelete={handleDeleteMeal} />
+            <DailyCounter log={dailyLog} goal={dailyGoal} onGoalChange={handleGoalChange} onClear={handleClearDay} onAnalyze={handleAnalyzeDay} analyzing={analyzing} onEdit={handleEditMeal} onDelete={handleDeleteMeal} />
 
             {advice && <DailyAdviceCard advice={advice} onClose={() => setAdvice(null)} />}
 
