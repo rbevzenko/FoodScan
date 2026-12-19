@@ -1,4 +1,4 @@
-const CACHE_NAME = 'foodscan-v3';
+const CACHE_NAME = 'foodscan-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -26,10 +26,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   // Always fetch API calls from network
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(request));
-    return;
-  }
+  if (url.pathname.startsWith('/api/')) return;
 
   // Network-first for navigation requests (fresh HTML)
   if (request.mode === 'navigate') {
