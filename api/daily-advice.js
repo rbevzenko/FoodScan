@@ -2,21 +2,20 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   try {
-    const { meals, userApiKey, userOaiKey, provider } = req.body || {};
+    const { meals, days, userApiKey, userOaiKey, provider, dailyGoal } = req.body || {};
+    const weekly = Array.isArray(days);
+    const goal = Number.isFinite(dailyGoal) && dailyGoal >= 500 && dailyGoal <= 10000 ? Math.round(dailyGoal) : 1700;
 
     const useOpenAI = provider === 'openai';
     const apiKey = useOpenAI
       ? (userOaiKey || process.env.OPENAI_API_KEY)
       : (userApiKey || process.env.ANTHROPIC_API_KEY);
     if (!apiKey) return res.status(500).json({ error: `${useOpenAI ? 'OpenAI' : 'Anthropic'} API key not configured. Add it in Settings (⚙️).` });
-    if (!meals || !Array.isArray(meals) || meals.length === 0) {
-      return res.status(400).json({ error: 'No meals provided' });
+    if (weekly ? days.length === 0 : (!meals || !Array.isArray(meals) || meals.length === 0)) {
+      return res.status(400).json({ error: weekly ? 'No days provided' : 'No meals provided' });
     }
 
-    const totalCalories = meals.reduce((sum, m) => sum + m.calories, 0);
-    const mealList = meals.map(m => `- ${m.dish}: ${m.calories} ккал (время: ${m.time})`).join('\n');
-
-    const system = `Ты персональный нутрициолог и диетолог. Ты помогаешь конкретному человеку достичь цели по снижению веса.
+    const dailySystem = `Ты персональный нутрициолог и диетолог. Ты помогаешь конкретному человеку достичь цели по снижению веса.
 Профиль пользователя:
 - Возраст: 48 лет
 - Пол: мужской
@@ -25,7 +24,7 @@ export default async function handler(req, res) {
 - Уровень активности: средний
 - Цель: сбросить 10 кг за 3 месяца
 
-Для достижения цели пользователю нужно потреблять примерно 1500-1700 ккал в день (дефицит ~500 ккал от нормы поддержания).
+Дневная цель пользователя по калориям: ${goal} ккал (она задана самим пользователем, оценивай день относительно неё).
 
 Ответь на русском языке. Будь конкретным, дружелюбным и мотивирующим. Дай практичные советы.
 Верни ответ ТОЛЬКО в виде валидного JSON (без markdown) в точно таком формате:
@@ -39,7 +38,38 @@ export default async function handler(req, res) {
 }
 Где score — оценка дня от 0 до 100, status — "excellent" / "good" / "warning" / "danger".`;
 
-    const userMessage = `Вот что я съел сегодня (суммарно ${totalCalories} ккал):\n${mealList}\n\nПроанализируй мой день питания и дай персональные рекомендации.`;
+    const weeklySystem = `Ты персональный нутрициолог и диетолог. Ты помогаешь конкретному человеку достичь цели по снижению веса.
+Профиль пользователя: мужчина, 48 лет, вес 85 кг, рост 172 см, средняя активность, цель — сбросить 10 кг за 3 месяца.
+Дневная цель по калориям: ${goal} ккал (задана самим пользователем).
+
+Тебе дают данные о питании за последние дни недели. Дни без записей — это дни, когда пользователь ничего не вносил: не считай их голоданием, но отметь, если записей мало и из-за этого выводы неполные.
+Оцени неделю в целом: средние калории относительно цели, стабильность, перекосы по дням, БЖУ, повторяющиеся проблемы.
+Ответь на русском языке. Будь конкретным, дружелюбным и мотивирующим.
+Верни ответ ТОЛЬКО в виде валидного JSON (без markdown) в точно таком формате:
+{
+  "summary": "краткая оценка недели (2-3 предложения)",
+  "score": 75,
+  "status": "good",
+  "calories_comment": "комментарий по калориям за неделю и по дням",
+  "advice": ["совет 1", "совет 2", "совет 3"],
+  "tomorrow_tip": "главный фокус на следующую неделю"
+}
+Где score — оценка недели от 0 до 100, status — "excellent" / "good" / "warning" / "danger".`;
+
+    let system, userMessage;
+    if (weekly) {
+      const lines = days.map(d => {
+        const dishes = Array.isArray(d.dishes) ? d.dishes.slice(0, 20).join(', ') : '';
+        return `${d.date}: ${d.calories} ккал, Б ${d.protein} / Ж ${d.fat} / У ${d.carbs} г (БЖУ только по блюдам, где оно известно); блюда: ${dishes || '—'}`;
+      });
+      system = weeklySystem;
+      userMessage = `Мои данные за неделю (дней с записями: ${days.length}):\n${lines.join('\n')}\n\nПроанализируй мою неделю питания и дай персональные рекомендации.`;
+    } else {
+      const totalCalories = meals.reduce((sum, m) => sum + m.calories, 0);
+      const mealList = meals.map(m => `- ${m.dish}: ${m.calories} ккал (время: ${m.time})`).join('\n');
+      system = dailySystem;
+      userMessage = `Вот что я съел сегодня (суммарно ${totalCalories} ккал):\n${mealList}\n\nПроанализируй мой день питания и дай персональные рекомендации.`;
+    }
 
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
