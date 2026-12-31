@@ -10,7 +10,7 @@ export default async function handler(req, res) {
       : (userApiKey || process.env.ANTHROPIC_API_KEY);
     if (!apiKey) return res.status(500).json({ error: `${useOpenAI ? 'OpenAI' : 'Anthropic'} API key not configured. Add it in Settings (⚙️).` });
 
-    const JSON_FMT = '{ "dish": "name", "totalCalories": 450, "confidence": "medium", "items": [{ "name": "chicken breast", "amount": "150g", "calories": 165 }], "macros": { "protein": 35, "carbs": 40, "fat": 12 }, "tip": "short health tip" }';
+    const JSON_FMT = '{ "dish": "name", "totalCalories": 450, "confidence": "medium", "items": [{ "name": "chicken breast", "amount": "150g", "calories": 165 }], "macros": { "protein": 35, "carbs": 40, "fat": 12, "fiber": 6 }, "tip": "short health tip" }. All macros are grams for the whole portion; "fiber" is total dietary fiber in grams (estimate, 0 if none)';
 
     let anthropicBody, openaiMessages;
 

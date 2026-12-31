@@ -174,12 +174,12 @@
         return apiPost('/api/analyze', { clarification, currentResult, userApiKey, provider, userOaiKey });
       }
 
-      async function getWeeklyAdvice(days, userApiKey, provider, userOaiKey, dailyGoal) {
-        return apiPost('/api/daily-advice', { days, userApiKey, provider, userOaiKey, dailyGoal });
+      async function getWeeklyAdvice(days, userApiKey, provider, userOaiKey, dailyGoal, fiberGoal) {
+        return apiPost('/api/daily-advice', { days, userApiKey, provider, userOaiKey, dailyGoal, fiberGoal });
       }
 
-      async function getDailyAdvice(meals, userApiKey, provider, userOaiKey, dailyGoal) {
-        return apiPost('/api/daily-advice', { meals, userApiKey, provider, userOaiKey, dailyGoal });
+      async function getDailyAdvice(meals, userApiKey, provider, userOaiKey, dailyGoal, fiberGoal) {
+        return apiPost('/api/daily-advice', { meals, userApiKey, provider, userOaiKey, dailyGoal, fiberGoal });
       }
 
       async function recalculateFromIngredients(items, dish, userApiKey, provider, userOaiKey) {
@@ -192,6 +192,8 @@
       const STORAGE_KEY     = 'foodscan_daily_log';
       const FAV_PREFIX      = 'foodscan_favorites_';
       const GOAL_PREFIX     = 'foodscan_goal_';
+      const FIBER_PREFIX    = 'foodscan_fibergoal_';
+      const DEFAULT_FIBER   = 30;
       const HISTORY_KEY     = 'foodscan_history';
       const PROVIDER_PREFIX = 'foodscan_provider_';
       const OAI_PREFIX      = 'foodscan_oaikey_';
@@ -201,6 +203,11 @@
         return n > 0 ? n : DAILY_GOAL;
       }
       function saveGoal(userId, n) { localStorage.setItem(GOAL_PREFIX + userId, String(n)); }
+      function loadFiberGoal(userId) {
+        const n = parseInt(localStorage.getItem(FIBER_PREFIX + userId), 10);
+        return n > 0 ? n : DEFAULT_FIBER;
+      }
+      function saveFiberGoal(userId, n) { localStorage.setItem(FIBER_PREFIX + userId, String(n)); }
 
       function dateStr(d) {
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -246,6 +253,7 @@
           protein: Math.round(known.reduce((s, m) => s + (m.protein || 0), 0)),
           fat:     Math.round(known.reduce((s, m) => s + (m.fat || 0), 0)),
           carbs:   Math.round(known.reduce((s, m) => s + (m.carbs || 0), 0)),
+          fiber:   Math.round(meals.reduce((s, m) => s + (typeof m.fiber === 'number' ? m.fiber : 0), 0)),
         };
       }
       function getWeekDays() {
@@ -446,12 +454,13 @@
       }
 
       /* ── WeekCard ─────────────────────────────────────────────────── */
-      function WeekCard({ days, goal, onAnalyze, analyzing }) {
+      function WeekCard({ days, goal, fiberGoal, onAnalyze, analyzing }) {
         const [open, setOpen] = useState(false);
         const logged = days.filter(d => d.meals.length > 0);
         const n = logged.length;
         const avg = n ? Math.round(logged.reduce((s, d) => s + d.calories, 0) / n) : 0;
         const avgOf = k => n ? Math.round(logged.reduce((s, d) => s + d[k], 0) / n) : 0;
+        const fiberDays = logged.filter(d => d.fiber > 0);
         const maxVal = Math.max(goal, ...days.map(d => d.calories));
         const today = todayStr();
 
@@ -487,6 +496,9 @@
                   <div className="text-sm text-gray-600 space-y-0.5">
                     <p>В среднем за день: <b>{avg}</b> ккал <span className="text-gray-400">(цель {goal})</span></p>
                     <p className="text-xs text-gray-500">Б {avgOf('protein')} г · Ж {avgOf('fat')} г · У {avgOf('carbs')} г в день</p>
+                    {fiberDays.length > 0 && (
+                      <p className="text-xs text-gray-500">Клетчатка: {Math.round(fiberDays.reduce((s, d) => s + d.fiber, 0) / fiberDays.length)} г в день <span className="text-gray-400">(цель {fiberGoal})</span></p>
+                    )}
                   </div>
                 ) : (
                   <p className="text-sm text-gray-400">Пока нет записей за последние 7 дней.</p>
@@ -502,16 +514,19 @@
       }
 
       /* ── MacroProgress ───────────────────────────────────────────── */
-      function MacroProgress({ label, value, goal, color }) {
+      function MacroProgress({ label, value, goal, color, goodOver, onGoalClick }) {
         const pct  = goal > 0 ? Math.min(100, (value / goal) * 100) : 0;
-        const over = value > goal;
+        const over = !goodOver && value > goal;
         return (
           <div>
             <div className="flex justify-between items-baseline mb-1">
               <span className="text-xs font-semibold text-gray-500">{label}</span>
               <span className="text-xs text-gray-400">
                 <span className={`font-bold ${over ? 'text-red-500' : 'text-gray-700'}`}>{value}г</span>
-                {' / '}{goal}г
+                {' / '}
+                {onGoalClick
+                  ? <button onClick={onGoalClick} title="Изменить цель" className="underline decoration-dotted hover:text-green-600">{goal}г ✏️</button>
+                  : <span>{goal}г</span>}
               </span>
             </div>
             <div className="w-full bg-gray-100 rounded-full h-1.5">
@@ -523,7 +538,7 @@
       }
 
       /* ── DailyCounter ─────────────────────────────────────────────── */
-      function DailyCounter({ log, goal, onGoalChange, onClear, onAnalyze, analyzing, onEdit, onDelete }) {
+      function DailyCounter({ log, goal, fiberGoal, onFiberGoalChange, onGoalChange, onClear, onAnalyze, analyzing, onEdit, onDelete }) {
         const total = log.meals.reduce((sum, m) => sum + m.calories, 0);
         const pct   = Math.min(100, (total / goal) * 100);
         const over  = total > goal;
@@ -542,6 +557,16 @@
           (acc, m) => ({ protein: acc.protein + (m.protein || 0), fat: acc.fat + (m.fat || 0), carbs: acc.carbs + (m.carbs || 0) }),
           { protein: 0, fat: 0, carbs: 0 }
         );
+
+        const mealsWithFiber = log.meals.filter(m => typeof m.fiber === 'number');
+        const hasFiber       = mealsWithFiber.length > 0;
+        const fiberTotal     = Math.round(mealsWithFiber.reduce((s, m) => s + m.fiber, 0) * 10) / 10;
+        const fiberIncomplete = hasFiber && mealsWithFiber.length < log.meals.length;
+        function editFiberGoal() {
+          const v = window.prompt('Дневная цель по клетчатке, г', String(fiberGoal));
+          const n = v === null ? NaN : parseInt(v, 10);
+          if (n >= 5 && n <= 100) onFiberGoalChange(n);
+        }
 
         const [editingId, setEditingId] = useState(null);
         const [editDish,  setEditDish]  = useState('');
@@ -587,13 +612,17 @@
               <div className={`h-2 rounded-full transition-all duration-700 ${over ? 'bg-red-400' : 'bg-green-400'}`} style={{ width: `${pct}%` }} />
             </div>
 
-            {hasMacros && (
+            {(hasMacros || hasFiber) && (
               <div className="mb-3 space-y-1.5 border-t border-gray-50 pt-3">
-                <MacroProgress label="Белки"    value={macroTotals.protein} goal={MACRO_GOALS.protein} color="bg-blue-400" />
-                <MacroProgress label="Жиры"     value={macroTotals.fat}     goal={MACRO_GOALS.fat}     color="bg-yellow-400" />
-                <MacroProgress label="Углеводы" value={macroTotals.carbs}   goal={MACRO_GOALS.carbs}   color="bg-orange-400" />
+                {hasMacros && <MacroProgress label="Белки"    value={macroTotals.protein} goal={MACRO_GOALS.protein} color="bg-blue-400" />}
+                {hasMacros && <MacroProgress label="Жиры"     value={macroTotals.fat}     goal={MACRO_GOALS.fat}     color="bg-yellow-400" />}
+                {hasMacros && <MacroProgress label="Углеводы" value={macroTotals.carbs}   goal={MACRO_GOALS.carbs}   color="bg-orange-400" />}
+                {hasFiber && <MacroProgress label="Клетчатка" value={fiberTotal} goal={fiberGoal} color="bg-emerald-500" goodOver onGoalClick={editFiberGoal} />}
                 {incomplete && (
                   <p className="text-xs text-gray-400 mt-1">⚠️ часть блюд добавлена без данных о БЖУ</p>
+                )}
+                {fiberIncomplete && (
+                  <p className="text-xs text-gray-400 mt-1">⚠️ часть блюд без данных о клетчатке (оценка по фото приблизительная)</p>
                 )}
               </div>
             )}
@@ -791,6 +820,9 @@
                   <MacroBar label="Carbs"   value={result.macros.carbs}   total={total} color="bg-blue-300" />
                   <MacroBar label="Fat"     value={result.macros.fat}     total={total} color="bg-yellow-300" />
                 </div>
+                {typeof result.macros.fiber === 'number' && (
+                  <p className="text-sm text-gray-600 mt-3">🌾 Fiber: <b>{result.macros.fiber} g</b> <span className="text-xs text-gray-400">(estimate)</span></p>
+                )}
               </div>
               <hr className="border-green-50" />
               <div className="bg-green-50 rounded-xl p-3 flex gap-2">
@@ -990,37 +1022,39 @@
         const [showSettings, setShowSettings] = useState(false);
         const [favorites,    setFavorites]    = useState(() => auth ? loadFavorites(auth.id) : []);
         const [dailyGoal,    setDailyGoal]    = useState(() => auth ? loadGoal(auth.id) : DAILY_GOAL);
+        const [fiberGoal,    setFiberGoal]    = useState(() => auth ? loadFiberGoal(auth.id) : DEFAULT_FIBER);
 
         const provider = auth ? loadProvider(auth.id) : 'anthropic';
         const oaiKey   = auth ? loadOaiKey(auth.id)   : '';
         const apiKey   = auth ? (provider === 'openai' ? oaiKey : loadApiKey(auth.id)) : '';
 
-        function handleLogin(user) { saveAuth(user); setAuth(user); setFavorites(loadFavorites(user.id)); setDailyGoal(loadGoal(user.id)); }
+        function handleLogin(user) { saveAuth(user); setAuth(user); setFavorites(loadFavorites(user.id)); setDailyGoal(loadGoal(user.id)); setFiberGoal(loadFiberGoal(user.id)); }
         function handleGoalChange(n) { saveGoal(auth.id, n); setDailyGoal(n); }
+        function handleFiberGoalChange(n) { saveFiberGoal(auth.id, n); setFiberGoal(n); }
         function handleLogout() { clearAuth(); setAuth(null); setWeekAdvice(null); setState('idle'); setResult(null); setImageUrl(''); setErrorMsg(''); setAdvice(null); setFavorites([]); }
 
         const handleAnalyzeDay = useCallback(async () => {
           setAnalyzing(true);
           setAdvice(null);
           try {
-            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id), dailyGoal);
+            const data = await getDailyAdvice(dailyLog.meals, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id), dailyGoal, fiberGoal);
             setAdvice(data);
           } catch (err) {
             setErrorMsg(err.message || 'Не удалось получить анализ.');
           } finally {
             setAnalyzing(false);
           }
-        }, [dailyLog.meals, auth, dailyGoal]);
+        }, [dailyLog.meals, auth, dailyGoal, fiberGoal]);
 
         const handleAnalyzeWeek = useCallback(async () => {
           const days = getWeekDays().filter(d => d.meals.length > 0).map(d => ({
-            date: d.date + ' (' + d.wd + ')', calories: d.calories, protein: d.protein, fat: d.fat, carbs: d.carbs,
+            date: d.date + ' (' + d.wd + ')', calories: d.calories, protein: d.protein, fat: d.fat, carbs: d.carbs, fiber: d.fiber,
             dishes: d.meals.map(m => m.dish),
           }));
           setWeekAnalyzing(true);
           setWeekAdvice(null);
           try {
-            const data = await getWeeklyAdvice(days, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id), dailyGoal);
+            const data = await getWeeklyAdvice(days, loadApiKey(auth.id), loadProvider(auth.id), loadOaiKey(auth.id), dailyGoal, fiberGoal);
             setWeekAdvice(data);
           } catch (err) {
             setErrorMsg(err.message || 'Не удалось получить анализ недели.');
@@ -1028,7 +1062,7 @@
           } finally {
             setWeekAnalyzing(false);
           }
-        }, [auth, dailyGoal]);
+        }, [auth, dailyGoal, fiberGoal]);
 
         const handleFile = useCallback(async (file) => {
           if (!file.type.startsWith('image/')) { setErrorMsg('Please upload an image file.'); setState('error'); return; }
@@ -1127,6 +1161,7 @@
               protein: result.macros ? result.macros.protein : null,
               fat:     result.macros ? result.macros.fat     : null,
               carbs:   result.macros ? result.macros.carbs   : null,
+              fiber:   result.macros && typeof result.macros.fiber === 'number' ? result.macros.fiber : null,
             }]};
             saveDailyLog(updated);
             return updated;
@@ -1160,11 +1195,11 @@
 
             {!apiKey && <NoKeyBanner onOpen={() => setShowSettings(true)} />}
 
-            <DailyCounter log={dailyLog} goal={dailyGoal} onGoalChange={handleGoalChange} onClear={handleClearDay} onAnalyze={handleAnalyzeDay} analyzing={analyzing} onEdit={handleEditMeal} onDelete={handleDeleteMeal} />
+            <DailyCounter log={dailyLog} goal={dailyGoal} fiberGoal={fiberGoal} onFiberGoalChange={handleFiberGoalChange} onGoalChange={handleGoalChange} onClear={handleClearDay} onAnalyze={handleAnalyzeDay} analyzing={analyzing} onEdit={handleEditMeal} onDelete={handleDeleteMeal} />
 
             {advice && <DailyAdviceCard advice={advice} onClose={() => setAdvice(null)} />}
 
-            <WeekCard days={getWeekDays()} goal={dailyGoal} onAnalyze={handleAnalyzeWeek} analyzing={weekAnalyzing} />
+            <WeekCard days={getWeekDays()} goal={dailyGoal} fiberGoal={fiberGoal} onAnalyze={handleAnalyzeWeek} analyzing={weekAnalyzing} />
             {weekAdvice && <DailyAdviceCard weekly advice={weekAdvice} onClose={() => setWeekAdvice(null)} />}
 
             <FavoritesPanel

@@ -2,7 +2,8 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   try {
-    const { meals, days, userApiKey, userOaiKey, provider, dailyGoal } = req.body || {};
+    const { meals, days, userApiKey, userOaiKey, provider, dailyGoal, fiberGoal } = req.body || {};
+    const fGoal = Number.isFinite(fiberGoal) && fiberGoal >= 5 && fiberGoal <= 100 ? Math.round(fiberGoal) : 30;
     const weekly = Array.isArray(days);
     const goal = Number.isFinite(dailyGoal) && dailyGoal >= 500 && dailyGoal <= 10000 ? Math.round(dailyGoal) : 1700;
 
@@ -25,6 +26,7 @@ export default async function handler(req, res) {
 - Цель: сбросить 10 кг за 3 месяца
 
 Дневная цель пользователя по калориям: ${goal} ккал (она задана самим пользователем, оценивай день относительно неё).
+Цель по клетчатке: ${fGoal} г в день. Данные о клетчатке — приблизительная оценка по фото; если по блюду её нет, не делай выводов. Оцени, хватает ли клетчатки, и подскажи конкретные продукты, чтобы добрать норму.
 
 Ответь на русском языке. Будь конкретным, дружелюбным и мотивирующим. Дай практичные советы.
 Верни ответ ТОЛЬКО в виде валидного JSON (без markdown) в точно таком формате:
@@ -41,6 +43,7 @@ export default async function handler(req, res) {
     const weeklySystem = `Ты персональный нутрициолог и диетолог. Ты помогаешь конкретному человеку достичь цели по снижению веса.
 Профиль пользователя: мужчина, 48 лет, вес 85 кг, рост 172 см, средняя активность, цель — сбросить 10 кг за 3 месяца.
 Дневная цель по калориям: ${goal} ккал (задана самим пользователем).
+Цель по клетчатке: ${fGoal} г в день. Данные о клетчатке — приблизительная оценка по фото, считаются только по блюдам, где она известна; без них не делай выводов. Оцени, хватает ли клетчатки в среднем, и подскажи конкретные продукты, чтобы добрать норму.
 
 Тебе дают данные о питании за последние дни недели. Дни без записей — это дни, когда пользователь ничего не вносил: не считай их голоданием, но отметь, если записей мало и из-за этого выводы неполные.
 Оцени неделю в целом: средние калории относительно цели, стабильность, перекосы по дням, БЖУ, повторяющиеся проблемы.
@@ -60,13 +63,13 @@ export default async function handler(req, res) {
     if (weekly) {
       const lines = days.map(d => {
         const dishes = Array.isArray(d.dishes) ? d.dishes.slice(0, 20).join(', ') : '';
-        return `${d.date}: ${d.calories} ккал, Б ${d.protein} / Ж ${d.fat} / У ${d.carbs} г (БЖУ только по блюдам, где оно известно); блюда: ${dishes || '—'}`;
+        return `${d.date}: ${d.calories} ккал, Б ${d.protein} / Ж ${d.fat} / У ${d.carbs} г (БЖУ только по блюдам, где оно известно)${d.fiber ? ', клетчатка ' + d.fiber + ' г' : ''}; блюда: ${dishes || '—'}`;
       });
       system = weeklySystem;
       userMessage = `Мои данные за неделю (дней с записями: ${days.length}):\n${lines.join('\n')}\n\nПроанализируй мою неделю питания и дай персональные рекомендации.`;
     } else {
       const totalCalories = meals.reduce((sum, m) => sum + m.calories, 0);
-      const mealList = meals.map(m => `- ${m.dish}: ${m.calories} ккал (время: ${m.time})`).join('\n');
+      const mealList = meals.map(m => `- ${m.dish}: ${m.calories} ккал${typeof m.fiber === 'number' ? ', клетчатка ' + m.fiber + ' г' : ''} (время: ${m.time})`).join('\n');
       system = dailySystem;
       userMessage = `Вот что я съел сегодня (суммарно ${totalCalories} ккал):\n${mealList}\n\nПроанализируй мой день питания и дай персональные рекомендации.`;
     }
